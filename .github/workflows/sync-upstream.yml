@@ -1,0 +1,123 @@
+name: sync-upstream
+
+# 上游 yonggekkk/argosbx 更新后，自动把守护补丁重放到新版本并开 PR。
+# 每周一 03:00 UTC 自动跑，也可在 Actions 页面手动触发。
+
+on:
+  schedule:
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 拉取上游最新脚本
+        run: |
+          curl -LfsS -o /tmp/upstream.sh \
+            https://raw.githubusercontent.com/yonggekkk/argosbx/main/argosbx.sh
+          sed -i 's/\r$//' /tmp/upstream.sh
+          bash -n /tmp/upstream.sh || { echo "上游脚本语法异常，放弃同步"; exit 1; }
+          echo "上游：$(wc -c < /tmp/upstream.sh) 字节 / $(wc -l < /tmp/upstream.sh) 行"
+
+      - name: 与本地基线比对
+        id: cmp
+        run: |
+          if diff -q upstream/argosbx.sh.orig /tmp/upstream.sh >/dev/null 2>&1; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "✅ 上游无变化"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "⚠️ 上游有变化，差异预览："
+            diff -u upstream/argosbx.sh.orig /tmp/upstream.sh | head -80 || true
+          fi
+
+      - name: 重放守护补丁
+        id: apply
+        if: steps.cmp.outputs.changed == 'true'
+        run: |
+          rm -rf /tmp/build && mkdir -p /tmp/build
+          cp /tmp/upstream.sh /tmp/build/argosbx.sh
+          cd /tmp/build
+          if patch -p1 --no-backup-if-mismatch --dry-run \
+               < "$GITHUB_WORKSPACE/patches/agsbx-guard.patch" >/tmp/dry.log 2>&1; then
+            patch -p1 --no-backup-if-mismatch \
+              < "$GITHUB_WORKSPACE/patches/agsbx-guard.patch"
+            bash -n argosbx.sh
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+            echo "✅ 补丁干净重放成功"
+          else
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+            echo "❌ 补丁无法自动重放："
+            cat /tmp/dry.log
+            { echo "### 冲突详情"; echo '```'; cat /tmp/dry.log; echo '```'; } > /tmp/issue_body.md
+          fi
+
+      - name: 更新基线 + 重新生成补丁
+        if: steps.apply.outputs.ok == 'true'
+        run: |
+          cp /tmp/build/argosbx.sh argosbx.sh
+          cp /tmp/upstream.sh upstream/argosbx.sh.orig
+          rm -rf /tmp/gen && mkdir -p /tmp/gen && cd /tmp/gen
+          git init -q
+          cp "$GITHUB_WORKSPACE/upstream/argosbx.sh.orig" argosbx.sh
+          git add -A
+          git -c user.email=ci@local -c user.name=ci commit -qm base
+          cp "$GITHUB_WORKSPACE/argosbx.sh" argosbx.sh
+          git diff > "$GITHUB_WORKSPACE/patches/agsbx-guard.patch"
+          echo "新补丁：$(wc -l < "$GITHUB_WORKSPACE/patches/agsbx-guard.patch") 行"
+
+      - name: 提交并开 PR
+        if: steps.apply.outputs.ok == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          BR="upstream-sync/${{ github.run_id }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$BR"
+          git add argosbx.sh upstream/argosbx.sh.orig patches/agsbx-guard.patch
+          git commit -m "chore: 同步上游 argosbx 并重放守护补丁"
+          git push -u origin "$BR"
+          cat > /tmp/pr_body.md <<'BODY'
+          上游 yonggekkk/argosbx 有更新，守护补丁已自动重放并通过 `bash -n`。
+          
+          合并前请人工确认：
+          
+          - [ ] 上游改动没有碰 `svc_write` / `guard_install` 两处核心逻辑
+          - [ ] 新增的协议、菜单没有引入新的服务启动点（否则应改用 `svc_write`）
+          - [ ] `patches/agsbx-guard.patch` 里只剩本项目的补丁内容
+          - [ ] `upstream/argosbx.sh.orig` 已更新为新基线
+          BODY
+          gh pr create \
+            --base main --head "$BR" \
+            --title "chore: 同步上游 argosbx $(date +%F)" \
+            --body-file /tmp/pr_body.md
+
+      - name: 补丁冲突时开 Issue
+        if: steps.cmp.outputs.changed == 'true' && steps.apply.outputs.ok != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          {
+            echo "上游脚本有更新，但守护补丁无法自动重放，需要手工 rebase。"
+            echo
+            echo "**处理方式：**"
+            echo '1. `curl -LfsS -o upstream/argosbx.sh.orig https://raw.githubusercontent.com/yonggekkk/argosbx/main/argosbx.sh`'
+            echo '2. 把 `patches/agsbx-guard.patch` 里对应的改动手工移植到新的 `argosbx.sh`'
+            echo '3. `bash -n argosbx.sh` 通过后提交，并重新生成 `patches/agsbx-guard.patch`'
+            echo
+            cat /tmp/issue_body.md 2>/dev/null || true
+          } > /tmp/final.md
+          gh issue create \
+            --title "上游更新后守护补丁需要手工 rebase $(date +%F)" \
+            --body-file /tmp/final.md

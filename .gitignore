@@ -1,6 +1,7 @@
 *.log
 *.tmp
-node_modules/
 .DS_Store
 Thumbs.db
 __pycache__/
+_wf_check/
+node_modules/
