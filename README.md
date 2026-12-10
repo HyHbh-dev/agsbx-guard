@@ -1,6 +1,7 @@
 # agsbx-guard
 
 基于 [yonggekkk/argosbx](https://github.com/yonggekkk/argosbx) 的**守护增强版**。
+上游仓库：<https://github.com/yonggekkk/argosbx> ｜ 本项目：<https://github.com/HyHbh-dev/agsbx-guard>
 
 上游脚本在 Alpine/OpenRC 上使用 `command_background=yes + pidfile` 启动 sing-box / xray / cloudflared
 ——这只是一个"后台运行"，**进程崩溃后不会自动拉起**，而且残留的 pidfile 会让 `rc-service start`
@@ -26,12 +27,14 @@
 ## 快速开始
 
 ```bash
-# 方式一：直接跑（替换成你自己的 raw 地址）
-bash <(curl -Ls https://raw.githubusercontent.com/<you>/agsbx-guard/main/argosbx.sh) \
-    "$@"
+# 一行安装（推荐，跑完看菜单选 1 安装即可）
+bash <(curl -Ls https://raw.githubusercontent.com/HyHbh-dev/agsbx-guard/main/argosbx.sh)
 
-# 方式二：下载后执行（可留档、可 diff）
-curl -LfsS -o argosbx.sh https://raw.githubusercontent.com/<you>/agsbx-guard/main/argosbx.sh
+# 带备份的安装器（会先把现有服务定义备份到 /root/agsbx-backup-<时间戳>）
+bash <(curl -Ls https://raw.githubusercontent.com/HyHbh-dev/agsbx-guard/main/install.sh)
+
+# 或者下载后执行（可留档、可 diff）
+curl -LfsS -o argosbx.sh https://raw.githubusercontent.com/HyHbh-dev/agsbx-guard/main/argosbx.sh
 bash argosbx.sh
 ```
 

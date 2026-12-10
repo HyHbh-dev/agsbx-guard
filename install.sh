@@ -5,7 +5,7 @@
 #   AGSBX_URL=<你的raw地址> bash install.sh
 set -euo pipefail
 
-RAW_URL="${AGSBX_URL:-https://raw.githubusercontent.com/CHANGE_ME/agsbx-guard/main/argosbx.sh}"
+RAW_URL="${AGSBX_URL:-https://raw.githubusercontent.com/HyHbh-dev/agsbx-guard/main/argosbx.sh}"
 TMP="$(mktemp /tmp/agsbx-guard.XXXXXX.sh)"
 trap 'rm -f "$TMP"' EXIT
 
