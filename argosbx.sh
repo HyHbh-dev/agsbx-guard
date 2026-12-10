@@ -205,6 +205,102 @@ fi
 uuid=$(cat "$HOME/agsbx/uuid")
 echo "UUID密码：$uuid"
 }
+# ============================================================================
+# 守护增强模块 (agsbx-guard)
+# 上游用 command_background=yes + pidfile，进程崩溃后 openrc 不会拉起，
+# 端口随之失联、pidfile 残留还会让 rc-service start 报 "already been started"。
+# 这里统一改用 supervise-daemon / systemd Restart=always，做到崩溃秒级自愈。
+# 用法: svc_write <服务名> <短名> <可执行文件> <参数串> <日志文件> [truncate]
+# ============================================================================
+svc_write(){
+local svc="$1"; local short="$2"; local bin="$3"; local args="$4"; local logf="$5"; local trunc="${6:-}"
+local pidf="/run/${svc}.pid"
+local logdir
+logdir=$(dirname "${logf}")
+mkdir -p "${logdir}" 2>/dev/null
+local pre_extra=""
+[ -n "$trunc" ] && pre_extra=": > ${logf}"
+# systemd 侧没有 start_pre，这里显式清一次日志，保证临时隧道域名总能被最新解析到
+if [ -n "$trunc" ] && [ -f "$logf" ]; then : > "$logf"; fi
+if pidof systemd >/dev/null 2>&1 && [ "$EUID" -eq 0 ]; then
+cat > "/etc/systemd/system/${short}.service" <<EOF
+[Unit]
+Description=${svc} service
+After=network.target
+StartLimitIntervalSec=0
+[Service]
+Type=simple
+NoNewPrivileges=yes
+TimeoutStartSec=0
+ExecStart=${bin} ${args}
+Restart=always
+RestartSec=3s
+StandardOutput=append:${logf}
+StandardError=append:${logf}
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl daemon-reload >/dev/null 2>&1
+systemctl enable "$short" >/dev/null 2>&1
+systemctl restart "$short" >/dev/null 2>&1
+elif command -v rc-service >/dev/null 2>&1 && [ "$EUID" -eq 0 ]; then
+cat > "/etc/init.d/${svc}" <<EOF
+#!/sbin/openrc-run
+description="${svc} service"
+command="${bin}"
+command_args="${args}"
+supervisor="supervise-daemon"
+respawn_delay=3
+respawn_max=0
+pidfile="${pidf}"
+output_log="${logf}"
+error_log="${logf}"
+start_pre() {
+rm -f "${pidf}"
+mkdir -p ${logdir}
+${pre_extra}
+}
+depend() {
+need net
+after firewall
+}
+EOF
+chmod +x "/etc/init.d/${svc}" >/dev/null 2>&1
+rc-update add "$svc" default >/dev/null 2>&1
+rc-service "$svc" stop >/dev/null 2>&1
+rc-service "$svc" start >/dev/null 2>&1
+else
+nohup "${bin}" ${args} >> "${logf}" 2>&1 &
+fi
+}
+# 日志体积/进程存活守护：兜底 supervise-daemon 之外的情况
+guard_install(){
+local g="/root/agsbx/guard.sh"
+if [ "$HOME" != "/root" ]; then g="$HOME/agsbx/guard.sh"; fi
+cat > "$g" <<'GUARDEOF'
+#!/bin/sh
+# agsbx-guard: 日志体积保护 + 服务自愈
+LOGDIR="${AGS_DIR:-/root/agsbx}"
+MAXSZ="${AGS_MAX_LOG:-20971520}"
+for f in "$LOGDIR/argo.log" "$LOGDIR/sing-box.log" "$LOGDIR/xray.log"; do
+[ -f "$f" ] || continue
+sz=$(wc -c < "$f" 2>/dev/null || echo 0)
+if [ "$sz" -gt "$MAXSZ" ] 2>/dev/null; then : > "$f"; fi
+done
+command -v rc-service >/dev/null 2>&1 || exit 0
+for s in sing-box xray argo argo-temp; do
+[ -f "/etc/init.d/$s" ] || continue
+if ! rc-service "$s" status 2>/dev/null | grep -q started; then
+rc-service "$s" restart >/dev/null 2>&1
+fi
+done
+GUARDEOF
+chmod +x "$g" >/dev/null 2>&1
+crontab -l 2>/dev/null | grep -v 'agsbx/guard.sh' > /tmp/agsbxguard.tmp
+echo "*/5 * * * * /bin/sh $g >/dev/null 2>&1" >> /tmp/agsbxguard.tmp
+crontab /tmp/agsbxguard.tmp >/dev/null 2>&1
+rm -f /tmp/agsbxguard.tmp
+}
 installxray(){
 echo
 echo "=========启用xray内核========="
@@ -566,7 +662,7 @@ cat > "$HOME/agsbx/sb.json" <<EOF
 {
 "log": {
     "disabled": false,
-    "level": "info",
+    "level": "${SB_LOG_LEVEL:-warn}",
     "timestamp": true
   },
   "inbounds": [
@@ -951,45 +1047,7 @@ cat >> "$HOME/agsbx/xr.json" <<EOF
   }
 }
 EOF
-if pidof systemd >/dev/null 2>&1 && [ "$EUID" -eq 0 ]; then
-cat > /etc/systemd/system/xr.service <<EOF
-[Unit]
-Description=xr service
-After=network.target
-[Service]
-Type=simple
-NoNewPrivileges=yes
-TimeoutStartSec=0
-ExecStart=/root/agsbx/xray run -c /root/agsbx/xr.json
-Restart=on-failure
-RestartSec=5s
-StandardOutput=journal
-StandardError=journal
-[Install]
-WantedBy=multi-user.target
-EOF
-systemctl daemon-reload >/dev/null 2>&1
-systemctl enable xr >/dev/null 2>&1
-systemctl start xr >/dev/null 2>&1
-elif command -v rc-service >/dev/null 2>&1 && [ "$EUID" -eq 0 ]; then
-cat > /etc/init.d/xray <<EOF
-#!/sbin/openrc-run
-description="xr service"
-command="/root/agsbx/xray"
-command_args="run -c /root/agsbx/xr.json"
-command_background=yes
-pidfile="/run/xray.pid"
-command_background="yes"
-depend() {
-need net
-}
-EOF
-chmod +x /etc/init.d/xray >/dev/null 2>&1
-rc-update add xray default >/dev/null 2>&1
-rc-service xray start >/dev/null 2>&1
-else
-nohup "$HOME/agsbx/xray" run -c "$HOME/agsbx/xr.json" >/dev/null 2>&1 &
-fi
+svc_write xray xr "/root/agsbx/xray" "run -c /root/agsbx/xr.json" "/root/agsbx/xray.log"
 fi
 if [ -e "$HOME/agsbx/sb.json" ]; then
 sed -i '${s/,\s*$//}' "$HOME/agsbx/sb.json"
@@ -1042,45 +1100,7 @@ cat >> "$HOME/agsbx/sb.json" <<EOF
   }
 }
 EOF
-if pidof systemd >/dev/null 2>&1 && [ "$EUID" -eq 0 ]; then
-cat > /etc/systemd/system/sb.service <<EOF
-[Unit]
-Description=sb service
-After=network.target
-[Service]
-Type=simple
-NoNewPrivileges=yes
-TimeoutStartSec=0
-ExecStart=/root/agsbx/sing-box run -c /root/agsbx/sb.json
-Restart=on-failure
-RestartSec=5s
-StandardOutput=journal
-StandardError=journal
-[Install]
-WantedBy=multi-user.target
-EOF
-systemctl daemon-reload >/dev/null 2>&1
-systemctl enable sb >/dev/null 2>&1
-systemctl start sb >/dev/null 2>&1
-elif command -v rc-service >/dev/null 2>&1 && [ "$EUID" -eq 0 ]; then
-cat > /etc/init.d/sing-box <<EOF
-#!/sbin/openrc-run
-description="sb service"
-command="/root/agsbx/sing-box"
-command_args="run -c /root/agsbx/sb.json"
-command_background=yes
-pidfile="/run/sing-box.pid"
-command_background="yes"
-depend() {
-need net
-}
-EOF
-chmod +x /etc/init.d/sing-box >/dev/null 2>&1
-rc-update add sing-box default >/dev/null 2>&1
-rc-service sing-box start >/dev/null 2>&1
-else
-nohup "$HOME/agsbx/sing-box" run -c "$HOME/agsbx/sb.json" >/dev/null 2>&1 &
-fi
+svc_write sing-box sb "/root/agsbx/sing-box" "run -c /root/agsbx/sb.json" "/root/agsbx/sing-box.log"
 fi
 }
 ins(){
@@ -1113,54 +1133,19 @@ cftupr=$([ -n "$agqc" ] && echo 'quic' || echo 'http2'); echo "$cftupr" > "$HOME
 if [ "$argo" = "vmpt" ]; then argoport=$(cat "$HOME/agsbx/port_vm_ws" 2>/dev/null); echo "Vmess" > "$HOME/agsbx/vlvm"; elif [ "$argo" = "vwpt" ]; then argoport=$(cat "$HOME/agsbx/port_vw" 2>/dev/null); echo "Vless" > "$HOME/agsbx/vlvm"; elif [ "$argo" = "vxpt" ]; then argoport=$(cat "$HOME/agsbx/port_vx" 2>/dev/null); echo "Vlessx" > "$HOME/agsbx/vlvm"; fi; echo "$argoport" > "$HOME/agsbx/argoport.log"
 if [ -n "${ARGO_DOMAIN}" ] && [ -n "${ARGO_AUTH}" ]; then
 argoname='固定'
-if pidof systemd >/dev/null 2>&1 && [ "$EUID" -eq 0 ]; then
-cat > /etc/systemd/system/argo.service <<EOF
-[Unit]
-Description=argo service
-After=network.target
-[Service]
-Type=simple
-NoNewPrivileges=yes
-TimeoutStartSec=0
-ExecStart=/root/agsbx/cloudflared tunnel --no-autoupdate --edge-ip-version auto --protocol $(cat $HOME/agsbx/cftupr.log 2>/dev/null) run --token "${ARGO_AUTH}"
-Restart=on-failure
-RestartSec=5s
-[Install]
-WantedBy=multi-user.target
-EOF
-systemctl daemon-reload >/dev/null 2>&1
-systemctl enable argo >/dev/null 2>&1
-systemctl start argo >/dev/null 2>&1
-elif command -v rc-service >/dev/null 2>&1 && [ "$EUID" -eq 0 ]; then
-cat > /etc/init.d/argo <<EOF
-#!/sbin/openrc-run
-description="argo service"
-command="/root/agsbx/cloudflared tunnel"
-command_args="--no-autoupdate --edge-ip-version auto --protocol $(cat $HOME/agsbx/cftupr.log 2>/dev/null) run --token ${ARGO_AUTH}"
-pidfile="/run/argo.pid"
-command_background="yes"
-depend() {
-need net
-}
-EOF
-chmod +x /etc/init.d/argo >/dev/null 2>&1
-rc-update add argo default >/dev/null 2>&1
-rc-service argo start >/dev/null 2>&1
-else
-nohup "$HOME/agsbx/cloudflared" tunnel --no-autoupdate --edge-ip-version auto --protocol $(cat $HOME/agsbx/cftupr.log 2>/dev/null) run --token "${ARGO_AUTH}" >/dev/null 2>&1 &
-fi
+svc_write argo argo "/root/agsbx/cloudflared" "tunnel --no-autoupdate --edge-ip-version auto --protocol $(cat $HOME/agsbx/cftupr.log 2>/dev/null) run --token ${ARGO_AUTH}" "/root/agsbx/argo.log"
 echo "${ARGO_DOMAIN}" > "$HOME/agsbx/sbargoym.log"
 echo "${ARGO_AUTH}" > "$HOME/agsbx/sbargotoken.log"
 else
 argoname='临时'
-nohup "$HOME/agsbx/cloudflared" tunnel --url http://localhost:$(cat $HOME/agsbx/argoport.log) --edge-ip-version auto --no-autoupdate --protocol $(cat $HOME/agsbx/cftupr.log 2>/dev/null) > $HOME/agsbx/argo.log 2>&1 &
+svc_write argo-temp argot "/root/agsbx/cloudflared" "tunnel --url http://localhost:$(cat $HOME/agsbx/argoport.log) --edge-ip-version auto --no-autoupdate --protocol $(cat $HOME/agsbx/cftupr.log 2>/dev/null)" "/root/agsbx/argo.log" trunc
 fi
 echo "申请Argo$argoname隧道中……请稍等"
 sleep 30
 if [ -n "${ARGO_DOMAIN}" ] && [ -n "${ARGO_AUTH}" ]; then
 argodomain=$(cat "$HOME/agsbx/sbargoym.log" 2>/dev/null)
 else
-argodomain=$(grep -a trycloudflare.com "$HOME/agsbx/argo.log" 2>/dev/null | awk 'NR==2{print}' | awk -F// '{print $2}' | awk '{print $1}')
+argodomain=$(grep -aoE 'https://[a-z0-9-]+\.trycloudflare\.com' "$HOME/agsbx/argo.log" 2>/dev/null | tail -n1 | sed 's|https://||')
 fi
 if [ -n "${argodomain}" ]; then
 echo "Argo$argoname隧道申请成功"
@@ -1202,7 +1187,11 @@ if ! pidof systemd >/dev/null 2>&1 && ! command -v rc-service >/dev/null 2>&1; t
 echo '@reboot sleep 10 && /bin/sh -c "nohup $HOME/agsbx/cloudflared tunnel --no-autoupdate --edge-ip-version auto --protocol $(cat $HOME/agsbx/cftupr.log 2>/dev/null) run --token $(cat $HOME/agsbx/sbargotoken.log 2>/dev/null) >/dev/null 2>&1 &"' >> /tmp/crontab.tmp
 fi
 else
-if command -v apk >/dev/null 2>&1; then
+# 守护增强：临时隧道已由 argo-temp 服务托管开机自启，
+# 有 systemd/openrc 时不再写 nohup 开机钩子，否则会同时起两条隧道、域名互相覆盖
+if pidof systemd >/dev/null 2>&1 || command -v rc-service >/dev/null 2>&1; then
+rm -f /etc/local.d/alpineargosbx.start
+elif command -v apk >/dev/null 2>&1; then
 cat > /etc/local.d/alpineargosbx.start <<EOF
 #!/bin/bash
 sleep 10
@@ -1219,6 +1208,8 @@ fi
 fi
 crontab /tmp/crontab.tmp >/dev/null 2>&1
 rm /tmp/crontab.tmp
+guard_install
+echo "守护已启用(supervise-daemon/Restart=always + 每5分钟自检)"
 echo "Argosbx脚本进程启动成功，安装完毕" && sleep 2
 else
 echo "Argosbx脚本进程未启动，安装失败" && exit
@@ -2079,7 +2070,7 @@ echo "客户端密码：$uuid"
 echo
 fi
 argodomain=$(cat "$HOME/agsbx/sbargoym.log" 2>/dev/null)
-[ -z "$argodomain" ] && argodomain=$(grep -a trycloudflare.com "$HOME/agsbx/argo.log" 2>/dev/null | awk 'NR==2{print}' | awk -F// '{print $2}' | awk '{print $1}')
+[ -z "$argodomain" ] && argodomain=$(grep -aoE 'https://[a-z0-9-]+\.trycloudflare\.com' "$HOME/agsbx/argo.log" 2>/dev/null | tail -n1 | sed 's|https://||')
 if [ -n "$argodomain" ]; then
 vlvm=$(cat $HOME/agsbx/vlvm 2>/dev/null)
 if grep -q "quic" "$HOME/agsbx/cftupr.log"; then tu="(UDP)"; else tu="(TCP)"; fi
@@ -2587,22 +2578,23 @@ crontab -l > /tmp/crontab.tmp 2>/dev/null
 sed -i '/agsbx\/sing-box/d' /tmp/crontab.tmp
 sed -i '/agsbx\/xray/d' /tmp/crontab.tmp
 sed -i '/agsbx\/cloudflared/d' /tmp/crontab.tmp
+sed -i '/agsbx\/guard.sh/d' /tmp/crontab.tmp
 sed -i '/websbx/d' /tmp/crontab.tmp
 crontab /tmp/crontab.tmp >/dev/null 2>&1
 rm /tmp/crontab.tmp
-rm -rf  "$HOME/bin/agsbx"
+rm -rf  "$HOME/bin/agsbx" "$HOME/agsbx/guard.sh" "$HOME/agsbx/sing-box.log" "$HOME/agsbx/xray.log"
 if pidof systemd >/dev/null 2>&1; then
-for svc in xr sb argo; do
+for svc in xr sb argo argot; do
 systemctl stop "$svc" >/dev/null 2>&1
 systemctl disable "$svc" >/dev/null 2>&1
 done
-rm -rf /etc/systemd/system/{xr.service,sb.service,argo.service}
+rm -rf /etc/systemd/system/{xr.service,sb.service,argo.service,argot.service}
 elif command -v rc-service >/dev/null 2>&1; then
-for svc in sing-box xray argo; do
+for svc in sing-box xray argo argo-temp; do
 rc-service "$svc" stop >/dev/null 2>&1
 rc-update del "$svc" default >/dev/null 2>&1
 done
-rm -rf /etc/init.d/{sing-box,xray,argo} /etc/local.d/alpineargosbx.start /etc/local.d/alpinesubsbx.start
+rm -rf /etc/init.d/{sing-box,xray,argo,argo-temp} /etc/local.d/alpineargosbx.start /etc/local.d/alpinesubsbx.start
 iptables -t nat -F PREROUTING >/dev/null 2>&1
 ip6tables -t nat -F PREROUTING >/dev/null 2>&1
 netfilter-persistent save >/dev/null 2>&1
