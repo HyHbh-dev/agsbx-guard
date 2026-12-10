@@ -1,7 +1,7 @@
 #!/bin/bash
 export LANG=en_US.UTF-8
 mkdir -p "$HOME/agsbx"
-url='https://raw.githubusercontent.com/yonggekkk/argosbx/main/argosbx.sh'
+url='https://raw.githubusercontent.com/HyHbh-dev/agsbx-guard/main/argosbx.sh'
 case "${*##* }" in list|del|upx|ups|upa|res) ;; *)
 cmd=""
 for v in agqc sub subid subpt snpt uuid vlpt vmpt vwpt hypt tupt xhpt vxpt anpt arpt sspt sopt nvpt xupt xcpt reym cdnym argo agn agk warp name oap cfip alns hyjpt; do
@@ -11,6 +11,26 @@ main="bash <(curl -Ls $url)"
 cmd+="$main${*:+ $*}"
 [ "$cmd" != "$main" ] && echo "$cmd" > "$HOME/agsbx/sh.txt"
 ;; esac
+# ============================================================================
+# agsbx-guard 预设参数
+# 等价于手工输入: vmpt="" cfip="bestip.hyhbh.cc.cd" argo="vmpt" bash argosbx.sh
+# 仅在「全新机器 + 未显式传协议参数」时生效，已装好的机器仍走上游原逻辑。
+# 想恢复上游行为：AGSBX_PRESET=off bash argosbx.sh
+# ============================================================================
+if [ "${AGSBX_PRESET:-on}" != "off" ] && [ $# -eq 0 ] \
+   && [ ! -e "$HOME/agsbx/sing-box" ] && [ ! -e "$HOME/agsbx/xray" ]; then
+_preset_used=0
+for _pv in vlpt vmpt vwpt hypt tupt vxpt sspt arpt sopt anpt xhpt nvpt snpt xupt xcpt; do
+declare -p "$_pv" >/dev/null 2>&1 && _preset_used=1
+done
+if [ "$_preset_used" -eq 0 ]; then
+vmpt=""
+argo="${argo:-vmpt}"
+cfip="${cfip:-bestip.hyhbh.cc.cd}"
+echo "已载入预设：Vmess-WS + Argo 临时隧道，CDN 优选域名：$cfip"
+fi
+unset _preset_used _pv
+fi
 [ -z "${vlpt+x}" ] || vlp=yes
 [ -z "${vmpt+x}" ] || { vmp=yes; vmag=yes; }
 [ -z "${vwpt+x}" ] || { vwp=yes; vmag=yes; }
@@ -61,11 +81,11 @@ export warp=${warp:-''}
 export name=${name:-''}
 export oap=${oap:-''}
 v46url="https://icanhazip.com"
-agsbxurl="https://raw.githubusercontent.com/yonggekkk/argosbx/main/argosbx.sh"
+agsbxurl="https://raw.githubusercontent.com/HyHbh-dev/agsbx-guard/main/argosbx.sh"
 showmode(){
 [ -s "$HOME/agsbx/sh.txt" ] && echo "上次输入的完整脚本：$(cat "$HOME/agsbx/sh.txt")"
 echo "Argosbx脚本一键SSH命令生器在线网址：https://yonggekkk.github.io/argosbx/"
-echo "主脚本：bash <(curl -Ls https://raw.githubusercontent.com/yonggekkk/argosbx/main/argosbx.sh) 或 bash <(wget -qO- https://raw.githubusercontent.com/yonggekkk/argosbx/main/argosbx.sh)"
+echo "主脚本：bash <(curl -Ls https://raw.githubusercontent.com/HyHbh-dev/agsbx-guard/main/argosbx.sh) 或 bash <(wget -qO- https://raw.githubusercontent.com/HyHbh-dev/agsbx-guard/main/argosbx.sh)"
 echo "显示节点信息命令：agsbx list 【或者】 主脚本 list"
 echo "重置变量组命令：自定义各种协议变量组 agsbx rep 【或者】 自定义各种协议变量组 主脚本 rep"
 echo "更新脚本命令：原已安装的自定义各种协议变量组 主脚本 rep"
