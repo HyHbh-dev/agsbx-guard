@@ -1,5 +1,5 @@
 diff --git a/argosbx.sh b/argosbx.sh
-index eef467a..0f4b5f0 100644
+index eef467a..fc78222 100644
 --- a/argosbx.sh
 +++ b/argosbx.sh
 @@ -1,7 +1,7 @@
@@ -11,34 +11,7 @@ index eef467a..0f4b5f0 100644
  case "${*##* }" in list|del|upx|ups|upa|res) ;; *)
  cmd=""
  for v in agqc sub subid subpt snpt uuid vlpt vmpt vwpt hypt tupt xhpt vxpt anpt arpt sspt sopt nvpt xupt xcpt reym cdnym argo agn agk warp name oap cfip alns hyjpt; do
-@@ -11,6 +11,26 @@ main="bash <(curl -Ls $url)"
- cmd+="$main${*:+ $*}"
- [ "$cmd" != "$main" ] && echo "$cmd" > "$HOME/agsbx/sh.txt"
- ;; esac
-+# ============================================================================
-+# agsbx-guard 预设参数
-+# 等价于手工输入: vmpt="" cfip="bestip.hyhbh.cc.cd" argo="vmpt" bash argosbx.sh
-+# 仅在「全新机器 + 未显式传协议参数」时生效，已装好的机器仍走上游原逻辑。
-+# 想恢复上游行为：AGSBX_PRESET=off bash argosbx.sh
-+# ============================================================================
-+if [ "${AGSBX_PRESET:-on}" != "off" ] && [ $# -eq 0 ] \
-+   && [ ! -e "$HOME/agsbx/sing-box" ] && [ ! -e "$HOME/agsbx/xray" ]; then
-+_preset_used=0
-+for _pv in vlpt vmpt vwpt hypt tupt vxpt sspt arpt sopt anpt xhpt nvpt snpt xupt xcpt; do
-+declare -p "$_pv" >/dev/null 2>&1 && _preset_used=1
-+done
-+if [ "$_preset_used" -eq 0 ]; then
-+vmpt=""
-+argo="${argo:-vmpt}"
-+cfip="${cfip:-bestip.hyhbh.cc.cd}"
-+echo "已载入预设：Vmess-WS + Argo 临时隧道，CDN 优选域名：$cfip"
-+fi
-+unset _preset_used _pv
-+fi
- [ -z "${vlpt+x}" ] || vlp=yes
- [ -z "${vmpt+x}" ] || { vmp=yes; vmag=yes; }
- [ -z "${vwpt+x}" ] || { vwp=yes; vmag=yes; }
-@@ -61,11 +81,11 @@ export warp=${warp:-''}
+@@ -61,11 +61,11 @@ export warp=${warp:-''}
  export name=${name:-''}
  export oap=${oap:-''}
  v46url="https://icanhazip.com"
@@ -52,7 +25,7 @@ index eef467a..0f4b5f0 100644
  echo "显示节点信息命令：agsbx list 【或者】 主脚本 list"
  echo "重置变量组命令：自定义各种协议变量组 agsbx rep 【或者】 自定义各种协议变量组 主脚本 rep"
  echo "更新脚本命令：原已安装的自定义各种协议变量组 主脚本 rep"
-@@ -205,6 +225,102 @@ fi
+@@ -205,6 +205,102 @@ fi
  uuid=$(cat "$HOME/agsbx/uuid")
  echo "UUID密码：$uuid"
  }
@@ -155,7 +128,7 @@ index eef467a..0f4b5f0 100644
  installxray(){
  echo
  echo "=========启用xray内核========="
-@@ -566,7 +682,7 @@ cat > "$HOME/agsbx/sb.json" <<EOF
+@@ -566,7 +662,7 @@ cat > "$HOME/agsbx/sb.json" <<EOF
  {
  "log": {
      "disabled": false,
@@ -164,7 +137,7 @@ index eef467a..0f4b5f0 100644
      "timestamp": true
    },
    "inbounds": [
-@@ -951,45 +1067,7 @@ cat >> "$HOME/agsbx/xr.json" <<EOF
+@@ -951,45 +1047,7 @@ cat >> "$HOME/agsbx/xr.json" <<EOF
    }
  }
  EOF
@@ -211,7 +184,7 @@ index eef467a..0f4b5f0 100644
  fi
  if [ -e "$HOME/agsbx/sb.json" ]; then
  sed -i '${s/,\s*$//}' "$HOME/agsbx/sb.json"
-@@ -1042,45 +1120,7 @@ cat >> "$HOME/agsbx/sb.json" <<EOF
+@@ -1042,45 +1100,7 @@ cat >> "$HOME/agsbx/sb.json" <<EOF
    }
  }
  EOF
@@ -258,7 +231,7 @@ index eef467a..0f4b5f0 100644
  fi
  }
  ins(){
-@@ -1113,54 +1153,19 @@ cftupr=$([ -n "$agqc" ] && echo 'quic' || echo 'http2'); echo "$cftupr" > "$HOME
+@@ -1113,54 +1133,19 @@ cftupr=$([ -n "$agqc" ] && echo 'quic' || echo 'http2'); echo "$cftupr" > "$HOME
  if [ "$argo" = "vmpt" ]; then argoport=$(cat "$HOME/agsbx/port_vm_ws" 2>/dev/null); echo "Vmess" > "$HOME/agsbx/vlvm"; elif [ "$argo" = "vwpt" ]; then argoport=$(cat "$HOME/agsbx/port_vw" 2>/dev/null); echo "Vless" > "$HOME/agsbx/vlvm"; elif [ "$argo" = "vxpt" ]; then argoport=$(cat "$HOME/agsbx/port_vx" 2>/dev/null); echo "Vlessx" > "$HOME/agsbx/vlvm"; fi; echo "$argoport" > "$HOME/agsbx/argoport.log"
  if [ -n "${ARGO_DOMAIN}" ] && [ -n "${ARGO_AUTH}" ]; then
  argoname='固定'
@@ -316,7 +289,7 @@ index eef467a..0f4b5f0 100644
  fi
  if [ -n "${argodomain}" ]; then
  echo "Argo$argoname隧道申请成功"
-@@ -1202,7 +1207,11 @@ if ! pidof systemd >/dev/null 2>&1 && ! command -v rc-service >/dev/null 2>&1; t
+@@ -1202,7 +1187,11 @@ if ! pidof systemd >/dev/null 2>&1 && ! command -v rc-service >/dev/null 2>&1; t
  echo '@reboot sleep 10 && /bin/sh -c "nohup $HOME/agsbx/cloudflared tunnel --no-autoupdate --edge-ip-version auto --protocol $(cat $HOME/agsbx/cftupr.log 2>/dev/null) run --token $(cat $HOME/agsbx/sbargotoken.log 2>/dev/null) >/dev/null 2>&1 &"' >> /tmp/crontab.tmp
  fi
  else
@@ -329,7 +302,7 @@ index eef467a..0f4b5f0 100644
  cat > /etc/local.d/alpineargosbx.start <<EOF
  #!/bin/bash
  sleep 10
-@@ -1219,6 +1228,8 @@ fi
+@@ -1219,6 +1208,8 @@ fi
  fi
  crontab /tmp/crontab.tmp >/dev/null 2>&1
  rm /tmp/crontab.tmp
@@ -338,7 +311,7 @@ index eef467a..0f4b5f0 100644
  echo "Argosbx脚本进程启动成功，安装完毕" && sleep 2
  else
  echo "Argosbx脚本进程未启动，安装失败" && exit
-@@ -2079,7 +2090,7 @@ echo "客户端密码：$uuid"
+@@ -2079,7 +2070,7 @@ echo "客户端密码：$uuid"
  echo
  fi
  argodomain=$(cat "$HOME/agsbx/sbargoym.log" 2>/dev/null)
@@ -347,7 +320,7 @@ index eef467a..0f4b5f0 100644
  if [ -n "$argodomain" ]; then
  vlvm=$(cat $HOME/agsbx/vlvm 2>/dev/null)
  if grep -q "quic" "$HOME/agsbx/cftupr.log"; then tu="(UDP)"; else tu="(TCP)"; fi
-@@ -2587,22 +2598,23 @@ crontab -l > /tmp/crontab.tmp 2>/dev/null
+@@ -2587,22 +2578,23 @@ crontab -l > /tmp/crontab.tmp 2>/dev/null
  sed -i '/agsbx\/sing-box/d' /tmp/crontab.tmp
  sed -i '/agsbx\/xray/d' /tmp/crontab.tmp
  sed -i '/agsbx\/cloudflared/d' /tmp/crontab.tmp

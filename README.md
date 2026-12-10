@@ -23,7 +23,6 @@
 | 日志体积 | `argo.log` 无上限，2 天可涨到 128MB | `guard.sh` 超 20MB 自动截断（`AGS_MAX_LOG` 可调） |
 | 兜底自检 | 无 | 每 5 分钟 `guard.sh`：日志截断 + 服务失活重启 |
 | 脚本内回指地址 | `url`/`agsbxurl` 都指向上游，重装或"修复"会被拉回原版、守护丢失 | 全部改为本仓库，重装仍带守护 |
-| 默认参数 | 需手工拼 `vmpt="" cfip=... argo=...` | 全新机器直接跑即加载预设 |
 | 卸载 | `del` 不清新增文件 | `del` 一并清理 `argo-temp`、`guard.sh`、日志、cron |
 
 ## 快速开始
@@ -42,33 +41,23 @@ bash argosbx.sh
 
 安装完会多打印一行 `守护已启用(supervise-daemon/Restart=always + 每5分钟自检)`。
 
-## 预设参数
+### 非交互安装（自己传协议参数）
 
-本仓库内置了一套预设，**全新机器直接跑、不带任何参数**就会自动按下面这套安装：
-
-```bash
-vmpt="" cfip="bestip.hyhbh.cc.cd" argo="vmpt"
-```
-
-等价于上游的 `vmpt="" cfip=... argo="vmpt" bash argosbx.sh`，即 **Vmess-WS + Argo 临时隧道 + 自定义 CDN 优选域名**。
-
-生效条件（三个都满足才会自动载入，避免误覆盖已装环境）：
-
-1. `AGSBX_PRESET` 不是 `off`
-2. 命令行没带参数（`$# -eq 0`）
-3. 机器上还没有 `/root/agsbx/sing-box` 与 `/root/agsbx/xray`
+脚本完全保留上游的传参方式，变量放在 `bash` 前面即可：
 
 ```bash
-# 关闭预设，恢复上游的交互式行为
-AGSBX_PRESET=off bash <(curl -Ls https://raw.githubusercontent.com/HyHbh-dev/agsbx-guard/main/argosbx.sh)
-
-# 换 CDN 域名 / 换协议，显式传参即可（预设不会介入）
-cfip="你的域名1 你的域名2" argo="vwpt" vwpt="" \
+# Vmess-WS + Argo 临时隧道 + 自定义 CDN 优选域名
+vmpt="" cfip="bestip.hyhbh.cc.cd" argo="vmpt" \
   bash <(curl -Ls https://raw.githubusercontent.com/HyHbh-dev/agsbx-guard/main/argosbx.sh)
+
+# VLESS-WS + Argo
+vwpt="" argo="vwpt" bash <(curl -Ls .../argosbx.sh)
+
+# 换 CDN 域名（支持空格分隔两个：cdnip1 cdnip2）
+vmpt="" argo="vmpt" cfip="域名1 域名2" bash <(curl -Ls .../argosbx.sh)
 ```
 
-> 注意：`cfip` 支持空格分隔两个域名（`cdnip1 cdnip2`）。只给一个时第二个为空，
-> 部分 CDN 节点可能显示不全，建议补一个。
+> 本仓库**不内置任何默认参数**，行为与上游一致：不带参数就跑交互式菜单。
 
 ## 环境变量
 

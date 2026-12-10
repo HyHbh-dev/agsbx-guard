@@ -1,14 +1,10 @@
 # CHANGELOG
 
-## v1.1.0 — 预设参数 + 上游同步
+## v1.1.0 — 上游同步机制
 
 ### 新增
 
-- **内置预设参数**：全新机器、不带任何参数运行时自动等价于
-  `vmpt="" cfip="bestip.hyhbh.cc.cd" argo="vmpt"`（Vmess-WS + Argo 临时隧道）。
-  - 生效条件：`AGSBX_PRESET != off`、`$# == 0`、且 `/root/agsbx/{sing-box,xray}` 都不存在。
-  - `AGSBX_PRESET=off` 完全恢复上游交互行为；显式传协议参数时预设不介入。
-- **上游同步流水线**：`upstream/argosbx.sh.orig`（基线快照）+ `patches/agsbx-guard.patch`（378 行纯补丁）
+- **上游同步流水线**：`upstream/argosbx.sh.orig`（基线快照）+ `patches/agsbx-guard.patch`（纯补丁）
   + `.github/workflows/sync-upstream.yml`（每周比对上游 → 重放补丁 → `bash -n` → 开 PR；
   冲突则开 Issue）。只开 PR 不直改 main。
 
@@ -16,6 +12,11 @@
 
 - 脚本内三处回指地址（`url`、`agsbxurl`、帮助文案）由 `yonggekkk/argosbx` 改为本仓库。
   这是 fork 的关键修正：原先任何"重装/修复/rep"都会去上游拉原版脚本，把守护补丁冲掉。
+
+### 说明
+
+- 曾尝试内置默认参数（`vmpt="" cfip=... argo=vmpt`），已**移除**：脚本行为与上游保持一致，
+  传参方式不变，避免在别人的机器上产生非预期安装。
 
 ## v1.0.0 — 守护增强首版
 
