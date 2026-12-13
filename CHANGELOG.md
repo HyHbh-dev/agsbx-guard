@@ -1,5 +1,28 @@
 # CHANGELOG
 
+## v1.2.0 — 修 systemd 误判 + 登录钩子降级
+
+现场事故复盘（Debian 13 LXC 容器）：脚本明明跑在 systemd 下，却退化成 `nohup` 裸跑、
+没有任何服务托管；进程一死节点就永久躺平。且 `.bashrc` 里的"自动恢复"钩子在下次登录时
+直接**重装整个脚本**，导致 UUID、端口、Argo 域名全变。三处修复：
+
+### 修复
+
+- **`pidof systemd` 误判**：容器里 `pidof systemd` 常取不到（即使 systemd 是 PID 1）。
+  新增 `has_systemd()`：`[ -d /run/systemd/system ] || pidof systemd`，全局 11 处
+  检测点统一替换。判对之后才会走 systemd 分支，生成 `Restart=always` 单元。
+- **登录钩子降级**：`.bashrc` 里原来写的是"重新执行完整安装脚本"（`bash ~/bin/agsbx`
+  并注入全部变量），一次登录就可能换掉 UUID/端口/隧道域名。现改为**只调用 `guard.sh`
+  重启服务**，不再重装、不再改配置。
+- **`guard.sh` 支持 systemd**：原来只有 OpenRC 分支，systemd 机器上 `command -v rc-service`
+  失败后直接 `exit 0`，等于没有自愈。现按 `/run/systemd/system` 分流，用
+  `systemctl is-active` + `restart`。
+
+### 新增
+
+- **`/root/agsbx/node.sh`**：临时隧道的域名每次重启都会变，这个脚本从 `argo.log` 取最新域名，
+  结合 `sb.json` 的 uuid / path 输出可直接导入的 `vmess://` 链接与明文参数。卸载时一并清理。
+
 ## v1.1.0 — 上游同步机制
 
 ### 新增

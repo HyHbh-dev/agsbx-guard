@@ -14,6 +14,7 @@
 | 项目 | 上游 | 本仓库 |
 |---|---|---|
 | OpenRC 守护 | `command_background=yes`，崩溃不拉起 | `supervise-daemon` + `respawn_delay=3` + `respawn_max=0`，崩溃 3 秒自愈 |
+| Systemd 判定 | `pidof systemd`，**容器里常误判为"没有 systemd"** → 退化成 `nohup` 裸跑 | `has_systemd()`：`[ -d /run/systemd/system ] \|\| pidof systemd`，11 处检测点统一 |
 | Systemd 守护 | `Restart=on-failure` | `Restart=always` + `RestartSec=3s` + `StartLimitIntervalSec=0` |
 | 僵死 pidfile | 残留导致 start 失败 | `start_pre()` 里先 `rm -f` 再启动 |
 | 临时 Argo 隧道 | `nohup` 裸跑，**完全没有服务托管**，只有开机钩子 | 独立 `argo-temp` 服务，随系统启动、崩溃自愈 |
@@ -21,7 +22,9 @@
 | 开机钩子冲突 | Alpine 下额外写 `/etc/local.d/alpineargosbx.start`，与守护服务重复起隧道 | 有 systemd/openrc 时自动删除该钩子 |
 | sing-box 日志 | `level: info`，每连接刷多条 | 默认 `warn`，可用 `SB_LOG_LEVEL=info` 覆盖 |
 | 日志体积 | `argo.log` 无上限，2 天可涨到 128MB | `guard.sh` 超 20MB 自动截断（`AGS_MAX_LOG` 可调） |
-| 兜底自检 | 无 | 每 5 分钟 `guard.sh`：日志截断 + 服务失活重启 |
+| 兜底自检 | 无 | 每 5 分钟 `guard.sh`：日志截断 + 服务失活重启（systemd / OpenRC 双支持） |
+| 登录自动恢复 | `.bashrc` 里塞了完整重装命令，**一登录就换掉 UUID/端口/域名** | 只调用 `guard.sh` 重启服务，绝不重装 |
+| 隧道域名轮换 | 域名变了要自己翻日志找 | `/root/agsbx/node.sh` 直接输出最新 `vmess://` 链接 |
 | 脚本内回指地址 | `url`/`agsbxurl` 都指向上游，重装或"修复"会被拉回原版、守护丢失 | 全部改为本仓库，重装仍带守护 |
 | 卸载 | `del` 不清新增文件 | `del` 一并清理 `argo-temp`、`guard.sh`、日志、cron |
 

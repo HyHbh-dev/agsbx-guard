@@ -1,6 +1,9 @@
 #!/bin/bash
 export LANG=en_US.UTF-8
 mkdir -p "$HOME/agsbx"
+# 判定是否运行在 systemd 下：容器里 pidof systemd 常常取不到，
+# 但 /run/systemd/system 一定存在，两者取或，避免退化成 nohup 裸跑
+has_systemd(){ [ -d /run/systemd/system ] || pidof systemd >/dev/null 2>&1; }
 url='https://raw.githubusercontent.com/HyHbh-dev/agsbx-guard/main/argosbx.sh'
 case "${*##* }" in list|del|upx|ups|upa|res) ;; *)
 cmd=""
@@ -222,7 +225,7 @@ local pre_extra=""
 [ -n "$trunc" ] && pre_extra=": > ${logf}"
 # systemd 侧没有 start_pre，这里显式清一次日志，保证临时隧道域名总能被最新解析到
 if [ -n "$trunc" ] && [ -f "$logf" ]; then : > "$logf"; fi
-if pidof systemd >/dev/null 2>&1 && [ "$EUID" -eq 0 ]; then
+if has_systemd && [ "$EUID" -eq 0 ]; then
 cat > "/etc/systemd/system/${short}.service" <<EOF
 [Unit]
 Description=${svc} service
@@ -279,7 +282,7 @@ local g="/root/agsbx/guard.sh"
 if [ "$HOME" != "/root" ]; then g="$HOME/agsbx/guard.sh"; fi
 cat > "$g" <<'GUARDEOF'
 #!/bin/sh
-# agsbx-guard: 日志体积保护 + 服务自愈
+# agsbx-guard: 日志体积保护 + 服务自愈（systemd / OpenRC 双支持）
 LOGDIR="${AGS_DIR:-/root/agsbx}"
 MAXSZ="${AGS_MAX_LOG:-20971520}"
 for f in "$LOGDIR/argo.log" "$LOGDIR/sing-box.log" "$LOGDIR/xray.log"; do
@@ -287,15 +290,40 @@ for f in "$LOGDIR/argo.log" "$LOGDIR/sing-box.log" "$LOGDIR/xray.log"; do
 sz=$(wc -c < "$f" 2>/dev/null || echo 0)
 if [ "$sz" -gt "$MAXSZ" ] 2>/dev/null; then : > "$f"; fi
 done
-command -v rc-service >/dev/null 2>&1 || exit 0
+if [ -d /run/systemd/system ]; then
+for s in sb xr argot argo; do
+systemctl list-unit-files "$s.service" >/dev/null 2>&1 || continue
+systemctl is-active --quiet "$s" || systemctl restart "$s" >/dev/null 2>&1
+done
+elif command -v rc-service >/dev/null 2>&1; then
 for s in sing-box xray argo argo-temp; do
 [ -f "/etc/init.d/$s" ] || continue
-if ! rc-service "$s" status 2>/dev/null | grep -q started; then
-rc-service "$s" restart >/dev/null 2>&1
-fi
+rc-service "$s" status 2>/dev/null | grep -q started || rc-service "$s" restart >/dev/null 2>&1
 done
+fi
 GUARDEOF
 chmod +x "$g" >/dev/null 2>&1
+# 临时隧道域名每次重启都会变，附一个取最新节点链接的小工具
+local n="/root/agsbx/node.sh"
+if [ "$HOME" != "/root" ]; then n="$HOME/agsbx/node.sh"; fi
+cat > "$n" <<'NODEEOF'
+#!/bin/sh
+JSONF=/root/agsbx/sb.json
+D=$(grep -aoE 'https://[a-z0-9-]+\.trycloudflare\.com' /root/agsbx/argo.log 2>/dev/null | tail -1 | sed 's|https://||')
+U=$(sed -n 's/.*"uuid"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$JSONF" | head -1)
+P=$(sed -n 's/.*"path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$JSONF" | head -1)
+[ -n "$D" ] || { echo "未找到隧道域名, 检查: systemctl status argot ; tail -5 /root/agsbx/argo.log"; exit 1; }
+[ -n "$U" ] || { echo "未解析到 uuid"; exit 1; }
+case "$P" in /*) ;; *) P="/$P" ;; esac
+printf '域名 : %s\nuuid : %s\npath : %s\n\n' "$D" "$U" "$P"
+J=$(printf '{"v":"2","ps":"vm-ws-tls-argo-%s","add":"%s","port":"443","id":"%s","aid":"0","scy":"auto","net":"ws","type":"none","host":"%s","path":"%s","tls":"tls","sni":"%s"}' "$(hostname)" "$D" "$U" "$D" "$P" "$D")
+B64=$(printf '%s' "$J" | base64 -w0)
+printf '%s\n' "--- vmess 分享链接 ---"
+printf 'vmess://%s\n\n' "$B64"
+printf '%s\n' "--- 明文参数 ---"
+printf '%s\n' "$J"
+NODEEOF
+chmod +x "$n" >/dev/null 2>&1
 crontab -l 2>/dev/null | grep -v 'agsbx/guard.sh' > /tmp/agsbxguard.tmp
 echo "*/5 * * * * /bin/sh $g >/dev/null 2>&1" >> /tmp/agsbxguard.tmp
 crontab /tmp/agsbxguard.tmp >/dev/null 2>&1
@@ -1162,15 +1190,15 @@ SCRIPT_PATH="$HOME/bin/agsbx"
 mkdir -p "$HOME/bin"
 (command -v curl >/dev/null 2>&1 && curl -sL "$agsbxurl" -o "$SCRIPT_PATH") || (command -v wget >/dev/null 2>&1 && wget -qO "$SCRIPT_PATH" "$agsbxurl")
 chmod +x "$SCRIPT_PATH"
-if ! pidof systemd >/dev/null 2>&1 && ! command -v rc-service >/dev/null 2>&1; then
-echo "if ! find /proc/*/exe -type l 2>/dev/null | grep -E '/proc/[0-9]+/exe' | xargs -r readlink 2>/dev/null | grep -Eq 'agsbx/(s|x)' && ! pgrep -f 'agsbx/(s|x)' >/dev/null 2>&1; then echo '检测到系统可能中断过，或者变量格式错误？建议在SSH对话框输入 reboot 重启下服务器。现在自动执行Argosbx脚本的节点恢复操作，请稍等……'; sleep 6; export agqc=\"${agqc}\" alns=\"${alns}\" cfip=\"${cfip}\" hyjpt=\"${hyjpt}\" cdnym=\"${cdnym}\" name=\"${name}\" ippz=\"${ippz}\" argo=\"${argo}\" uuid=\"${uuid}\" $wap=\"${warp}\" $xhp=\"${port_xh}\" $xup=\"${port_xu}\" $vxp=\"${port_vx}\" $ssp=\"${port_ss}\" $sop=\"${port_so}\" $snp=\"${port_sn}\" $anp=\"${port_an}\" $arp=\"${port_ar}\" $vlp=\"${port_vl_re}\" $vwp=\"${port_vw}\" $vmp=\"${port_vm_ws}\" $hyp=\"${port_hy2}\" $tup=\"${port_tu}\" $xcp=\"${port_xc}\" $nvp=\"${port_nv}\" reym=\"${ym_vl_re}\" agn=\"${ARGO_DOMAIN}\" agk=\"${ARGO_AUTH}\"; bash "$HOME/bin/agsbx"; fi" >> ~/.bashrc
+if ! has_systemd && ! command -v rc-service >/dev/null 2>&1; then
+echo "if ! pgrep -f 'agsbx/(s|x)' >/dev/null 2>&1; then echo '检测到节点进程不在，正在尝试恢复…'; sleep 2; [ -x /root/agsbx/guard.sh ] && sh /root/agsbx/guard.sh; fi" >> ~/.bashrc
 fi
 sed -i '/export PATH="\$HOME\/bin:\$PATH"/d' ~/.bashrc
 echo 'export PATH="$HOME/bin:$PATH"' >> "$HOME/.bashrc"
 grep -qxF 'source ~/.bashrc' ~/.bash_profile 2>/dev/null || echo 'source ~/.bashrc' >> ~/.bash_profile
 . ~/.bashrc 2>/dev/null
 crontab -l > /tmp/crontab.tmp 2>/dev/null
-if ! pidof systemd >/dev/null 2>&1 && ! command -v rc-service >/dev/null 2>&1; then
+if ! has_systemd && ! command -v rc-service >/dev/null 2>&1; then
 sed -i '/agsbx\/sing-box/d' /tmp/crontab.tmp
 sed -i '/agsbx\/xray/d' /tmp/crontab.tmp
 if find /proc/*/exe -type l 2>/dev/null | grep -E '/proc/[0-9]+/exe' | xargs -r readlink 2>/dev/null | grep -q 'agsbx/s' || pgrep -f 'agsbx/s' >/dev/null 2>&1 ; then
@@ -1183,13 +1211,13 @@ fi
 sed -i '/agsbx\/cloudflared/d' /tmp/crontab.tmp
 if [ -n "$argo" ] && [ -n "$vmag" ]; then
 if [ -n "${ARGO_DOMAIN}" ] && [ -n "${ARGO_AUTH}" ]; then
-if ! pidof systemd >/dev/null 2>&1 && ! command -v rc-service >/dev/null 2>&1; then
+if ! has_systemd && ! command -v rc-service >/dev/null 2>&1; then
 echo '@reboot sleep 10 && /bin/sh -c "nohup $HOME/agsbx/cloudflared tunnel --no-autoupdate --edge-ip-version auto --protocol $(cat $HOME/agsbx/cftupr.log 2>/dev/null) run --token $(cat $HOME/agsbx/sbargotoken.log 2>/dev/null) >/dev/null 2>&1 &"' >> /tmp/crontab.tmp
 fi
 else
 # 守护增强：临时隧道已由 argo-temp 服务托管开机自启，
 # 有 systemd/openrc 时不再写 nohup 开机钩子，否则会同时起两条隧道、域名互相覆盖
-if pidof systemd >/dev/null 2>&1 || command -v rc-service >/dev/null 2>&1; then
+if has_systemd || command -v rc-service >/dev/null 2>&1; then
 rm -f /etc/local.d/alpineargosbx.start
 elif command -v apk >/dev/null 2>&1; then
 cat > /etc/local.d/alpineargosbx.start <<EOF
@@ -2582,8 +2610,8 @@ sed -i '/agsbx\/guard.sh/d' /tmp/crontab.tmp
 sed -i '/websbx/d' /tmp/crontab.tmp
 crontab /tmp/crontab.tmp >/dev/null 2>&1
 rm /tmp/crontab.tmp
-rm -rf  "$HOME/bin/agsbx" "$HOME/agsbx/guard.sh" "$HOME/agsbx/sing-box.log" "$HOME/agsbx/xray.log"
-if pidof systemd >/dev/null 2>&1; then
+rm -rf  "$HOME/bin/agsbx" "$HOME/agsbx/guard.sh" "$HOME/agsbx/node.sh" "$HOME/agsbx/sing-box.log" "$HOME/agsbx/xray.log"
+if has_systemd; then
 for svc in xr sb argo argot; do
 systemctl stop "$svc" >/dev/null 2>&1
 systemctl disable "$svc" >/dev/null 2>&1
@@ -2604,7 +2632,7 @@ fi
 }
 xrestart(){
 kill -15 $(pgrep -f 'agsbx/x' 2>/dev/null) >/dev/null 2>&1
-if pidof systemd >/dev/null 2>&1; then
+if has_systemd; then
 systemctl restart xr >/dev/null 2>&1
 elif command -v rc-service >/dev/null 2>&1; then
 rc-service xray restart >/dev/null 2>&1
@@ -2614,7 +2642,7 @@ fi
 }
 sbrestart(){
 kill -15 $(pgrep -f 'agsbx/s' 2>/dev/null) >/dev/null 2>&1
-if pidof systemd >/dev/null 2>&1; then
+if has_systemd; then
 systemctl restart sb >/dev/null 2>&1
 elif command -v rc-service >/dev/null 2>&1; then
 rc-service sing-box restart >/dev/null 2>&1
@@ -2656,7 +2684,7 @@ echo "下载Cloudflared-argo最新正式版内核：$argocore"
 url="https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-$cpu"; out="$HOME/agsbx/cloudflared"; (command -v curl>/dev/null 2>&1 && curl -Lo "$out" -# --retry 2 "$url") || (command -v wget>/dev/null 2>&1 && timeout 3 wget -O "$out" --tries=2 "$url")
 chmod +x "$HOME/agsbx/cloudflared"
 if [ -e "$HOME/agsbx/sbargotoken.log" ]; then
-if pidof systemd >/dev/null 2>&1; then
+if has_systemd; then
 systemctl restart argo >/dev/null 2>&1
 elif command -v rc-service >/dev/null 2>&1; then
 rc-service argo restart >/dev/null 2>&1
@@ -2685,7 +2713,7 @@ xrestart
 kill "$(basename "$P")" 2>/dev/null
 kill -15 $(pgrep -f 'agsbx/c' 2>/dev/null) >/dev/null 2>&1
 if [ -e "$HOME/agsbx/sbargotoken.log" ]; then
-if pidof systemd >/dev/null 2>&1; then
+if has_systemd; then
 systemctl restart argo >/dev/null 2>&1
 elif command -v rc-service >/dev/null 2>&1; then
 rc-service argo restart >/dev/null 2>&1
